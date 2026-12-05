@@ -1,0 +1,17 @@
+# build output
+*.o
+/proxy
+
+# CA certificate and private key: each person generates their own.
+# Never commit the key: anyone holding it can impersonate any HTTPS site
+# to a machine that trusts this CA.
+proxyCrts/
+
+# secrets (API keys etc.)
+secrets.env
+*.key
+
+# Python
+__pycache__/
+*.pyc
+.venv/
