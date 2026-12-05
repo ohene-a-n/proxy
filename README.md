@@ -12,7 +12,7 @@ The project has three parts:
 | Part | Where | Status |
 |---|---|---|
 | **Proxy** (C) | this folder | working |
-| **Summarizer** (Python) | `summarizer/` | only a test stub so far |
+| **Summarizer** (Python) | not in the repo yet | not started |
 | **Evaluation** | not started | — |
 
 ## Repository layout
@@ -23,7 +23,6 @@ http.c, http.h   reading/writing HTTP messages over plain sockets or TLS
 cert.c, cert.h   loads the CA, makes a certificate for each intercepted host
 llm.c, llm.h     LLM hook: sends request bodies to the summarizer (protocol in llm.h)
 proxy.env        settings for the LLM hook, loaded by `make run`
-summarizer/stub_server.py   stand-in summarizer for testing
 ```
 
 ## Setup
@@ -73,15 +72,6 @@ SDK) rejects a CA without them, even though `curl` accepts it.
 
 ### 4. Run
 
-Start the summarizer stub in one terminal:
-
-```sh
-python3 summarizer/stub_server.py              # leaves every request unchanged
-python3 summarizer/stub_server.py --mode trim  # drops old messages, to see compression happen
-```
-
-Start the proxy in another:
-
 ```sh
 make run              # port 9080
 make run PORT=8080    # another port
@@ -93,8 +83,8 @@ The proxy's first line shows the settings it loaded:
 [llm] summarizer at 127.0.0.1:8090 (timeout 30s), watching 2 host(s), 3 path(s)
 ```
 
-The proxy also works without the summarizer running: LLM requests are then
-forwarded unchanged.
+The proxy works without a summarizer running: LLM requests are then forwarded
+unchanged, with a log line saying the summarizer is unreachable.
 
 ### 5. Send traffic through it
 
@@ -160,8 +150,7 @@ The summarizer answers:
 
 If the summarizer is down, slower than the timeout, or replies with anything
 else, the proxy forwards the original request. A summarizer problem never
-breaks a user's request. The full contract is at the top of `llm.h`;
-`summarizer/stub_server.py` is a working example of the summarizer side.
+breaks a user's request. The full contract is at the top of `llm.h`.
 
 ### The summarizer's own LLM calls must not go through the proxy
 
@@ -174,7 +163,7 @@ Python SDKs use the proxy whenever `HTTPS_PROXY` is set, so either start the
 summarizer in a terminal where it isn't set:
 
 ```sh
-env -u HTTPS_PROXY -u HTTP_PROXY python3 summarizer/your_summarizer.py
+env -u HTTPS_PROXY -u HTTP_PROXY python3 your_summarizer.py
 ```
 
 or turn off proxy settings in the summarizer's API client:
