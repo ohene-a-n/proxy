@@ -45,6 +45,19 @@ bool load_ca(const char *cert_path, const char *key_path, X509 **ca_cert, EVP_PK
         return false;
     }
 
+    // make_cert needs the CA's key ID, and strict clients (Python 3.13+) also
+    // require Key Usage on the CA. Catch an old-style CA here, once, rather
+    // than failing on every connection.
+    if (X509_get0_subject_key_id(cert) == NULL ||
+        (X509_get_extension_flags(cert) & EXFLAG_KUSAGE) == 0) {
+        fprintf(stderr, "load_ca: %s lacks a Subject Key Identifier or Key Usage.\n"
+                        "Make a new CA with the command in README.md (step 3).\n",
+                cert_path);
+        X509_free(cert);
+        EVP_PKEY_free(key);
+        return false;
+    }
+
     *ca_cert = cert;
     *ca_key = key;
     return true;
@@ -101,6 +114,12 @@ X509 *make_cert(const char *host, EVP_PKEY *leaf_key, X509 *ca_cert, EVP_PKEY *c
     if (n < 0 || (size_t)n >= sizeof san) goto fail;
     if (!add_ext(cert, ca_cert, NID_subject_alt_name, san)) goto fail;
     if (!add_ext(cert, ca_cert, NID_basic_constraints, "critical,CA:FALSE")) goto fail;
+    // Key identifiers link this cert to the CA. Strict verifiers (Python 3.13+,
+    // so httpx and the OpenAI SDK) reject a leaf without an Authority Key
+    // Identifier. "keyid:always" copies the CA's Subject Key Identifier, which
+    // load_ca has checked is there.
+    if (!add_ext(cert, ca_cert, NID_subject_key_identifier, "hash")) goto fail;
+    if (!add_ext(cert, ca_cert, NID_authority_key_identifier, "keyid:always")) goto fail;
 
     if (X509_sign(cert, ca_key, EVP_sha256()) <= 0) goto fail;
 
