@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Compression Tester</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container { max-width: 1400px; margin: 0 auto; }
+        header { text-align: center; color: white; margin-bottom: 30px; }
+        h1 { font-size: 2.5em; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.3); }
+        .subtitle { font-size: 1.1em; opacity: 0.9; }
+        .main-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+        .card { 
+            background: white; border-radius: 12px; padding: 25px; 
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3); display: flex; flex-direction: column; 
+        }
+        .card h2 { 
+            color: #333; margin-bottom: 15px; font-size: 1.3em; 
+            border-bottom: 2px solid #667eea; padding-bottom: 10px; 
+        }
+        .form-group { margin-bottom: 15px; }
+        label { font-weight: 600; color: #333; margin-bottom: 8px; display: block; }
+        input, textarea, select {
+            width: 100%; padding: 12px; border: 2px solid #ddd; 
+            border-radius: 8px; font-family: monospace; font-size: 0.95em;
+        }
+        input:focus, textarea:focus { outline: none; border-color: #667eea; box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1); }
+        textarea { min-height: 400px; resize: vertical; }
+        .button-group { display: flex; gap: 10px; margin-top: 10px; }
+        button {
+            flex: 1; padding: 12px 20px; border: none; border-radius: 8px;
+            font-size: 1em; font-weight: 600; cursor: pointer; transition: all 0.3s;
+        }
+        .btn-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3); }
+        .btn-secondary { background: #f0f0f0; color: #333; border: 2px solid #ddd; }
+        .btn-secondary:hover { background: #e0e0e0; }
+        .btn-small { padding: 8px 12px; font-size: 0.9em; }
+        .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-bottom: 20px; }
+        .stat-card { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; border-radius: 8px; text-align: center; }
+        .stat-label { font-size: 0.9em; opacity: 0.9; margin-bottom: 5px; }
+        .stat-value { font-size: 2em; font-weight: bold; }
+        .full-width { grid-column: 1 / -1; }
+        .message-box { padding: 15px; border-radius: 8px; margin-bottom: 15px; display: none; }
+        .message-box.show { display: block; }
+        .message-box.success { background: #d4edda; border: 1px solid #c3e6cb; color: #155724; }
+        .message-box.error { background: #f8d7da; border: 1px solid #f5c6cb; color: #721c24; }
+        .message-box.info { background: #d1ecf1; border: 1px solid #bee5eb; color: #0c5460; }
+        .json-output { background: #f5f5f5; border: 1px solid #ddd; border-radius: 8px; padding: 15px; overflow: auto; max-height: 300px; font-family: monospace; font-size: 0.85em; }
+        .config-section { background: #f9f9f9; padding: 15px; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 15px; }
+        .config-section h3 { color: #667eea; margin-bottom: 10px; font-size: 1em; }
+        .config-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+        .config-item { font-size: 0.9em; }
+        .config-label { font-weight: 600; color: #333; }
+        .config-value { color: #666; margin-top: 3px; }
+        .tab-buttons { display: flex; gap: 10px; margin-bottom: 15px; border-bottom: 2px solid #ddd; }
+        .tab-btn { padding: 10px 15px; background: none; border: none; border-bottom: 3px solid transparent; font-weight: 600; color: #666; cursor: pointer; }
+        .tab-btn.active { color: #667eea; border-bottom-color: #667eea; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .footer { text-align: center; color: white; margin-top: 30px; font-size: 0.9em; opacity: 0.8; }
+        .health-status { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+        .health-status.ok { background-color: #28a745; }
+        .health-status.error { background-color: #dc3545; }
+        .hidden { display: none !important; }
+        @media (max-width: 1024px) { .main-grid { grid-template-columns: 1fr; } h1 { font-size: 1.8em; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🚀 LLM Compression Tester</h1>
+            <p class="subtitle">Test token counting and message compression</p>
+        </header>
+
+        <div class="main-grid">
+            <div class="card">
+                <h2>Input & Configuration</h2>
+                
+                <div class="config-section">
+                    <h3>Service Status</h3>
+                    <div id="status-message" style="font-size: 0.95em; color: #666;">
+                        <span class="health-status ok"></span> Checking...
+                    </div>
+                </div>
+
+                <div class="config-section hidden" id="config-display">
+                    <h3>Compressor Config</h3>
+                    <div class="config-grid">
+                        <div class="config-item">
+                            <div class="config-label">K Turns</div>
+                            <div class="config-value" id="config-k">-</div>
+                        </div>
+                        <div class="config-item">
+                            <div class="config-label">N Threshold</div>
+                            <div class="config-value" id="config-n">-</div>
+                        </div>
+                        <div class="config-item">
+                            <div class="config-label">Cache</div>
+                            <div class="config-value" id="config-cache">-</div>
+                        </div>
+                        <div class="config-item">
+                            <div class="config-label">Ollama</div>
+                            <div class="config-value" id="config-ollama">-</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>LLM Host</label>
+                    <input type="text" id="llm-host" value="api.openai.com">
+                </div>
+
+                <div class="form-group">
+                    <label>LLM Path</label>
+                    <input type="text" id="llm-path" value="/v1/chat/completions">
+                </div>
+
+                <div class="form-group">
+                    <label>Message Format</label>
+                    <div class="button-group">
+                        <button class="btn-secondary btn-small" onclick="loadTemplate('openai')">OpenAI</button>
+                        <button class="btn-secondary btn-small" onclick="loadTemplate('anthropic')">Anthropic</button>
+                        <button class="btn-secondary btn-small" onclick="loadTemplate('custom')">Custom</button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Request JSON</label>
+                    <textarea id="request-json" placeholder='{"model": "gpt-3.5-turbo", "messages": [...]}'></textarea>
+                </div>
+
+                <div class="button-group">
+                    <button class="btn-primary" onclick="countTokens()">Count Tokens</button>
+                    <button class="btn-secondary" onclick="compress()">Compress</button>
+                    <button class="btn-secondary btn-small" onclick="clearAll()">Clear</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Results & Statistics</h2>
+
+                <div id="message-box" class="message-box"></div>
+
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-label">Original Tokens</div>
+                        <div class="stat-value" id="stat-original">-</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Compressed Tokens</div>
+                        <div class="stat-value" id="stat-compressed">-</div>
+                    </div>
+                    <div class="stat-card full-width">
+                        <div class="stat-label">Compression Ratio</div>
+                        <div class="stat-value" id="stat-ratio">-</div>
+                        <div style="font-size: 1.5em; margin-top: 5px;" id="stat-savings">-</div>
+                    </div>
+                </div>
+
+                <div class="tab-buttons">
+                    <button class="tab-btn active" onclick="switchTab('summary')">Summary</button>
+                    <button class="tab-btn" onclick="switchTab('compressed')">Compressed JSON</button>
+                    <button class="tab-btn" onclick="switchTab('breakdown')">Breakdown</button>
+                </div>
+
+                <div id="summary" class="tab-content active">
+                    <div id="summary-content" style="font-size: 0.95em; line-height: 1.6; color: #666;">
+                        <p>No data yet. Click "Count Tokens" or "Compress".</p>
+                    </div>
+                </div>
+
+                <div id="compressed" class="tab-content">
+                    <div class="json-output" id="compressed-json">No data yet</div>
+                    <button class="btn-secondary btn-small" style="margin-top: 10px;" onclick="copyToClipboard('compressed-json')">Copy</button>
+                </div>
+
+                <div id="breakdown" class="tab-content">
+                    <div id="breakdown-content" style="font-size: 0.9em; line-height: 1.8; color: #666;">
+                        <p>Breakdown will appear here.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <footer class="footer">
+            <p>🧠 Compression Engine running on http://localhost:8090</p>
+        </footer>
+    </div>
+
+    <script>
+        const API_URL = location.origin;
+        let currentData = { originalTokens: 0, compressedTokens: 0, originalMessages: [], compressedMessages: [] };
+
+        document.addEventListener('DOMContentLoaded', () => {
+            loadTemplate('openai');
+            checkServiceHealth();
+            setInterval(checkServiceHealth, 10000);
+        });
+
+        function checkServiceHealth() {
+            fetch(`${API_URL}/health`)
+                .then(r => r.json())
+                .then(data => {
+                    updateServiceStatus('ok', data);
+                    document.getElementById('config-display').classList.remove('hidden');
+                    document.getElementById('config-k').textContent = data.k_turns || '-';
+                    document.getElementById('config-n').textContent = data.n_threshold || '-';
+                    document.getElementById('config-cache').textContent = data.cache_size || '-';
+                    document.getElementById('config-ollama').textContent = data.ollama === 'ready' ? '✓ Online' : '✗ Offline';
+                })
+                .catch(e => updateServiceStatus('error', null));
+        }
+
+        function updateServiceStatus(status, data) {
+            const msg = document.getElementById('status-message');
+            if (status === 'ok') {
+                msg.innerHTML = '<span class="health-status ok"></span> Compressor is online';
+                msg.style.color = '#28a745';
+            } else {
+                msg.innerHTML = '<span class="health-status error"></span> Unable to connect';
+                msg.style.color = '#dc3545';
+            }
+        }
+
+        function loadTemplate(type) {
+            const templates = {
+                openai: { model: 'gpt-3.5-turbo', messages: [
+                    { role: 'system', content: 'You are a helpful AI assistant.' },
+                    { role: 'user', content: 'Hello! Can you explain machine learning?' },
+                    { role: 'assistant', content: 'Machine learning is a subset of AI that enables systems to learn...' }
+                ] },
+                anthropic: { model: 'claude-2', messages: [
+                    { role: 'user', content: 'Hello! Can you explain machine learning?' },
+                    { role: 'assistant', content: 'Machine learning is a subset of AI...' }
+                ] },
+                custom: { model: 'custom', messages: [] }
+            };
+            document.getElementById('request-json').value = JSON.stringify(templates[type], null, 2);
+        }
+
+        function countTokens() {
+            const json = getJSON();
+            if (!json) return;
+            const tokens = approximateTokens(json);
+            updateStats(tokens, null);
+            showMessage(`Counted ${tokens} tokens`, 'info');
+        }
+
+        function approximateTokens(obj) {
+            return Math.ceil(JSON.stringify(obj).length / 4);
+        }
+
+        function getJSON() {
+            try {
+                return JSON.parse(document.getElementById('request-json').value);
+            } catch (e) {
+                showMessage('Invalid JSON: ' + e.message, 'error');
+                return null;
+            }
+        }
+
+        function compress() {
+            const json = getJSON();
+            if (!json) return;
+
+            const btn = event.target;
+            btn.textContent = 'Compressing...';
+            btn.disabled = true;
+
+            fetch(`${API_URL}/compress`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-LLM-Host': document.getElementById('llm-host').value,
+                    'X-LLM-Path': document.getElementById('llm-path').value
+                },
+                body: JSON.stringify(json)
+            })
+            .then(r => r.status === 204 ? { status: 204, data: null } : r.json().then(data => ({ status: r.status, data })))
+            .then(result => {
+                btn.textContent = 'Compress';
+                btn.disabled = false;
+
+                if (result.status === 204) {
+                    showMessage('No compression needed', 'info');
+                    updateStats(approximateTokens(json), null);
+                } else if (result.status === 200) {
+                    const orig = approximateTokens(json);
+                    const comp = approximateTokens(result.data);
+                    currentData.originalTokens = orig;
+                    currentData.compressedTokens = comp;
+                    currentData.originalMessages = json.messages || [];
+                    currentData.compressedMessages = result.data.messages || [];
+                    updateStats(orig, comp);
+                    document.getElementById('compressed-json').textContent = JSON.stringify(result.data, null, 2);
+                    displayBreakdown();
+                    showMessage(`✓ Saved ${orig - comp} tokens!`, 'success');
+                } else {
+                    showMessage('Error: ' + (result.data?.error || 'Unknown'), 'error');
+                }
+            })
+            .catch(e => {
+                btn.textContent = 'Compress';
+                btn.disabled = false;
+                showMessage('Connection error: ' + e.message, 'error');
+            });
+        }
+
+        function updateStats(original, compressed) {
+            document.getElementById('stat-original').textContent = original.toLocaleString();
+            if (compressed !== null) {
+                document.getElementById('stat-compressed').textContent = compressed.toLocaleString();
+                const ratio = (100 * compressed / original).toFixed(1);
+                const saved = original - compressed;
+                document.getElementById('stat-ratio').textContent = ratio + '%';
+                document.getElementById('stat-savings').textContent = `Saved ${saved} tokens (${(100 - ratio).toFixed(1)}% reduction)`;
+            } else {
+                document.getElementById('stat-compressed').textContent = '-';
+                document.getElementById('stat-ratio').textContent = '-';
+                document.getElementById('stat-savings').textContent = '-';
+            }
+        }
+
+        function displayBreakdown() {
+            const orig = currentData.originalMessages.length;
+            const comp = currentData.compressedMessages.length;
+            let html = `<strong>Messages:</strong> ${orig} → ${comp}<br/>`;
+            html += `<strong>Tokens:</strong> ${currentData.originalTokens} → ${currentData.compressedTokens}<br/><br/>`;
+            html += '<strong>Compressed:</strong><br/>';
+            currentData.compressedMessages.forEach(msg => {
+                const preview = msg.content.substring(0, 60).replace(/\\n/g, ' ');
+                const tokens = approximateTokens(msg.content);
+                html += `<div style="margin-top: 10px; padding: 8px; background: #f9f9f9; border-radius: 4px;">
+                    <strong style="color: #667eea;">${msg.role}</strong> (${tokens} tokens)<br/>
+                    <span style="color: #999; font-size: 0.9em;">${preview}...</span>
+                </div>`;
+            });
+            document.getElementById('breakdown-content').innerHTML = html;
+        }
+
+        function switchTab(tab) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+            document.getElementById(tab).classList.add('active');
+            event.target.classList.add('active');
+        }
+
+        function showMessage(text, type) {
+            const box = document.getElementById('message-box');
+            box.textContent = text;
+            box.className = `message-box show ${type}`;
+            setTimeout(() => box.classList.remove('show'), 5000);
+        }
+
+        function copyToClipboard(elementId) {
+            navigator.clipboard.writeText(document.getElementById(elementId).textContent).then(() => {
+                showMessage('Copied!', 'success');
+            });
+        }
+
+        function clearAll() {
+            document.getElementById('request-json').value = '';
+            updateStats('-', null);
+            loadTemplate('openai');
+        }
+    </script>
+</body>
+</html>
