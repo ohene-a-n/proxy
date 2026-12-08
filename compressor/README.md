@@ -25,6 +25,9 @@ Environment variables (read once at startup):
 | `OLLAMA_TIMEOUT` | `25` | Seconds to wait for Ollama. Keep it below the proxy's `SUMMARIZER_TIMEOUT` (default `30`) |
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 
+The older short names `K_TURNS` and `N_TOKENS` still work; if both forms are
+set, the long name wins.
+
 ## Running
 
 ### Prerequisites

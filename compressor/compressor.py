@@ -30,8 +30,15 @@ except ImportError:
     HAS_TIKTOKEN = False
 
 # Configuration from environment
-K_TURNS_TO_KEEP = int(os.getenv("K_TURNS", "5"))
-N_TOKEN_THRESHOLD = int(os.getenv("N_TOKENS", "2500"))
+def env_int(name: str, old_name: str, default: int) -> int:
+    """Reads an integer setting; old_name is an earlier, shorter name for it
+    that still works."""
+    value = os.getenv(name) or os.getenv(old_name)
+    return int(value) if value else default
+
+
+K_TURNS_TO_KEEP = env_int("K_TURNS_TO_KEEP", "K_TURNS", 5)
+N_TOKEN_THRESHOLD = env_int("N_TOKEN_THRESHOLD", "N_TOKENS", 2500)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 SUMMARIZER_MODEL = os.getenv("SUMMARIZER_MODEL", "mistral")
 # Seconds to wait for Ollama. Keep this below the proxy's SUMMARIZER_TIMEOUT

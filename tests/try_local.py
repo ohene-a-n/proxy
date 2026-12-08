@@ -2,7 +2,7 @@
 
 Ollama plays the LLM API here (its OpenAI-compatible endpoint). Needs running:
     ollama serve                                               (with `ollama pull mistral` done)
-    N_TOKENS=200 K_TURNS=2 python3 compressor/compressor.py    (low threshold so this chat compresses)
+    N_TOKEN_THRESHOLD=200 K_TURNS_TO_KEEP=2 python3 compressor/compressor.py    (low threshold so this chat compresses)
     cd proxy && LLM_HOSTS=localhost make run
 Then: python3 tests/try_local.py
 

@@ -54,7 +54,7 @@ long chat that way through the proxy:
 
 ```sh
 ollama serve
-N_TOKENS=200 K_TURNS=2 python3 compressor/compressor.py   # low threshold so a short test chat compresses
+N_TOKEN_THRESHOLD=200 K_TURNS_TO_KEEP=2 python3 compressor/compressor.py   # low threshold so a short test chat compresses
 cd proxy && LLM_HOSTS=localhost make run
 python3 tests/try_local.py                               # from the repository folder
 ```
