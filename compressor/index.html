@@ -284,27 +284,26 @@
                 },
                 body: JSON.stringify(json)
             })
-            .then(r => r.status === 204 ? { status: 204, data: null } : r.json().then(data => ({ status: r.status, data })))
+            .then(r => r.json())
             .then(result => {
                 btn.textContent = 'Compress';
                 btn.disabled = false;
 
-                if (result.status === 204) {
-                    showMessage('No compression needed', 'info');
-                    updateStats(approximateTokens(json), null);
-                } else if (result.status === 200) {
-                    const orig = approximateTokens(json);
-                    const comp = approximateTokens(result.data);
-                    currentData.originalTokens = orig;
-                    currentData.compressedTokens = comp;
+                if (result.status === 'no_compression_needed') {
+                    showMessage(`No compression needed (${result.original_tokens} tokens, below threshold)`, 'info');
+                    updateStats(result.original_tokens, null);
+                } else if (result.status === 'compressed') {
+                    currentData.originalTokens = result.original_tokens;
+                    currentData.compressedTokens = result.compressed_tokens;
                     currentData.originalMessages = json.messages || [];
-                    currentData.compressedMessages = result.data.messages || [];
-                    updateStats(orig, comp);
-                    document.getElementById('compressed-json').textContent = JSON.stringify(result.data, null, 2);
+                    currentData.compressedMessages = result.messages || [];
+                    updateStats(result.original_tokens, result.compressed_tokens);
+                    document.getElementById('compressed-json').textContent = JSON.stringify(result.messages, null, 2);
                     displayBreakdown();
-                    showMessage(`✓ Saved ${orig - comp} tokens!`, 'success');
+                    const saved = result.original_tokens - result.compressed_tokens;
+                    showMessage(`✓ Saved ${saved} tokens (${(100 - result.compression_ratio).toFixed(1)}% reduction)!`, 'success');
                 } else {
-                    showMessage('Error: ' + (result.data?.error || 'Unknown'), 'error');
+                    showMessage('Error: ' + (result.error || 'Unknown'), 'error');
                 }
             })
             .catch(e => {

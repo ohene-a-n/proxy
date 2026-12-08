@@ -127,9 +127,11 @@ def call_summarizer(text: str) -> Optional[str]:
     if not text or not text.strip():
         return None
     
-    summarization_prompt = f"""Please provide a concise summary of this conversation history. 
-Focus on preserving important facts, decisions, and key information.
-Keep the summary to 1-3 paragraphs.
+    summarization_prompt = f"""Write a brief, natural summary of this conversation that someone could quickly read and understand. 
+Write it in plain English, as if you're telling a colleague what was discussed.
+Include specific numbers, names, and decisions that matter.
+Do NOT use bullet points, lists, or component names—just write flowing sentences.
+Keep it to 2-3 sentences only.
 
 Conversation to summarize:
 {text}
@@ -185,10 +187,17 @@ Summary:"""
     return None
 
 
-def compress_messages(messages: list, host: str, path: str) -> Optional[list]:
-    """Compress conversation by summarizing old turns and keeping recent ones."""
+def compress_messages(messages: list, host: str, path: str) -> tuple[Optional[list], int, Optional[int]]:
+    """
+    Compress conversation by summarizing old turns and keeping recent ones.
+    
+    Returns: (compressed_messages, original_tokens, compressed_tokens)
+      - compressed_messages: None if no compression needed, otherwise compressed message list
+      - original_tokens: Total tokens in original messages
+      - compressed_tokens: Total tokens after compression (or None if no compression)
+    """
     if not messages:
-        return None
+        return None, 0, None
     
     # Separate system messages and conversation turns
     system_messages = [m for m in messages if m.get("role") == "system"]
@@ -206,14 +215,14 @@ def compress_messages(messages: list, host: str, path: str) -> Optional[list]:
     
     if total_tokens <= N_TOKEN_THRESHOLD:
         logger.info(f"  -> Below threshold ({N_TOKEN_THRESHOLD}), no compression needed")
-        return None
+        return None, total_tokens, None
     
     # Find compression boundary
     boundary = find_summarization_boundary(conversation, K_TURNS_TO_KEEP)
     
     if boundary >= len(conversation):
         logger.info(f"  -> Keeping all {len(conversation)} turns (< K={K_TURNS_TO_KEEP})")
-        return None
+        return None, total_tokens, None
     
     # Messages to summarize
     to_summarize = conversation[:boundary]
@@ -237,7 +246,7 @@ def compress_messages(messages: list, host: str, path: str) -> Optional[list]:
         summary = call_summarizer(summarize_text)
         if not summary:
             logger.warning(f"  -> Summarization failed, forwarding original")
-            return None
+            return None, total_tokens, None
         
         # Cache the summary
         summary_cache[cache_key] = summary
@@ -260,7 +269,7 @@ def compress_messages(messages: list, host: str, path: str) -> Optional[list]:
     compression_ratio = 100.0 * result_tokens / max(1, total_tokens)
     logger.info(f"  -> Compressed {total_tokens} -> {result_tokens} tokens ({compression_ratio:.1f}%)")
     
-    return compressed
+    return compressed, total_tokens, result_tokens
 
 
 class CompressorHandler(BaseHTTPRequestHandler):
@@ -391,27 +400,46 @@ class CompressorHandler(BaseHTTPRequestHandler):
                 return
             
             # Try to compress
-            compressed_messages = compress_messages(messages, host, path)
+            compressed_messages, orig_tokens, comp_tokens = compress_messages(messages, host, path)
             
             if compressed_messages is None:
-                # No compression needed or failed
-                self.send_response(204)
+                # No compression needed, but still return token count
+                response_data = {
+                    "original_tokens": orig_tokens,
+                    "compressed_tokens": None,
+                    "compression_ratio": None,
+                    "status": "no_compression_needed",
+                    "messages": messages
+                }
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
                 self.add_cors_headers()
+                response_body = json.dumps(response_data).encode()
+                self.send_header("Content-Length", str(len(response_body)))
                 self.end_headers()
+                self.wfile.write(response_body)
                 return
             
             # Build response with compressed messages
             compressed_body = body.copy()
             compressed_body["messages"] = compressed_messages
             
-            response_data = json.dumps(compressed_body).encode()
+            response_data = {
+                "original_tokens": orig_tokens,
+                "compressed_tokens": comp_tokens,
+                "compression_ratio": 100.0 * comp_tokens / max(1, orig_tokens),
+                "status": "compressed",
+                "messages": compressed_messages
+            }
+
+            response_body = json.dumps(response_data).encode()
 
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.add_cors_headers()
-            self.send_header("Content-Length", str(len(response_data)))
+            self.send_header("Content-Length", str(len(response_body)))
             self.end_headers()
-            self.wfile.write(response_data)
+            self.wfile.write(response_body)
         
         except Exception as e:
             logger.exception(f"Unexpected error in /compress: {e}")
