@@ -15,7 +15,7 @@ import json
 import hashlib
 import logging
 from typing import Optional
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 try:
     import requests
@@ -34,7 +34,10 @@ K_TURNS_TO_KEEP = int(os.getenv("K_TURNS", "5"))
 N_TOKEN_THRESHOLD = int(os.getenv("N_TOKENS", "2500"))
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 SUMMARIZER_MODEL = os.getenv("SUMMARIZER_MODEL", "mistral")
-SUMMARIZER_TIMEOUT = int(os.getenv("SUMMARIZER_TIMEOUT", "30"))
+# Seconds to wait for Ollama. Keep this below the proxy's SUMMARIZER_TIMEOUT
+# (default 30), which covers this whole request, or the proxy gives up and
+# forwards the original before a slow summary arrives.
+OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "25"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 # Configure logging
@@ -70,56 +73,93 @@ def count_tokens(text: str) -> int:
         return len(text) // 4
 
 
+def is_anthropic(path: str) -> bool:
+    """Anthropic's Messages API keeps the system prompt in a top-level "system"
+    field and rejects messages with role "system" inside "messages"."""
+    return path == "/v1/messages"
+
+
+def content_text(content) -> str:
+    """Text of a message's content: a string, or a list of content blocks
+    (Anthropic, and OpenAI multimodal messages)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                if "text" in block:
+                    parts.append(str(block["text"]))
+                elif block.get("type") == "tool_use":
+                    parts.append(json.dumps(block.get("input", {})))
+                elif "content" in block:  # tool_result
+                    parts.append(content_text(block["content"]))
+        return "\n".join(parts)
+    return str(content)
+
+
 def extract_messages(body: dict) -> Optional[list]:
     """Extract conversation messages from LLM API request."""
     if not isinstance(body, dict):
         return None
-    
-    # OpenAI format
-    if "messages" in body:
-        return body.get("messages", [])
-    
-    return None
+
+    # OpenAI Chat Completions and Anthropic Messages both use "messages"
+    messages = body.get("messages")
+    return messages if isinstance(messages, list) else None
 
 
 def is_tool_call_or_result(message: dict) -> bool:
     """Check if message is a tool call or result (shouldn't be split)."""
     if not isinstance(message, dict):
         return False
-    
-    # Tool calls and tool results
+
+    # OpenAI: assistant tool_calls, and role "tool" results
     if message.get("role") == "assistant" and message.get("tool_calls"):
         return True
     if message.get("role") == "tool":
         return True
-    
+
+    # Anthropic: tool_use / tool_result content blocks
+    content = message.get("content")
+    if isinstance(content, list):
+        return any(isinstance(b, dict) and b.get("type") in ("tool_use", "tool_result")
+                   for b in content)
+
     return False
 
 
-def find_summarization_boundary(messages: list, k: int) -> int:
-    """Find where to split: keep last K turns, summarize older ones."""
+def find_summarization_boundary(messages: list, k: int, user_first: bool = False) -> int:
+    """Find where to split: keep last K turns, summarize older ones.
+
+    Moves the split earlier (keeping more) so it never separates a tool call
+    from its result and, when user_first is set, so the kept part starts with
+    a plain user message, as Anthropic requires.
+    """
     if len(messages) <= k:
         return len(messages)  # Keep all
-    
-    # Start from the boundary that keeps K turns
+
     boundary = len(messages) - k
-    
-    # Scan backwards to avoid splitting tool call/result pairs
     while boundary > 0:
-        if is_tool_call_or_result(messages[boundary]):
+        msg = messages[boundary]
+        if is_tool_call_or_result(msg) or (user_first and msg.get("role") != "user"):
             boundary -= 1
         else:
             break
-    
+
     return boundary
 
 
+def summary_block(summary: str) -> str:
+    return f"[COMPRESSED HISTORY]\n{summary}\n[END COMPRESSED HISTORY]"
+
+
 def build_summary_message(summary: str) -> dict:
-    """Create a message representing the summarized history."""
-    return {
-        "role": "system",
-        "content": f"[COMPRESSED HISTORY]\n{summary}\n[END COMPRESSED HISTORY]"
-    }
+    """Create a message representing the summarized history (OpenAI format)."""
+    return {"role": "system", "content": summary_block(summary)}
 
 
 def call_summarizer(text: str) -> Optional[str]:
@@ -148,7 +188,7 @@ Summary:"""
                     "stream": False,
                     "temperature": 0.3,
                 },
-                timeout=SUMMARIZER_TIMEOUT
+                timeout=OLLAMA_TIMEOUT
             )
             response.raise_for_status()
             result = response.json()
@@ -175,7 +215,7 @@ Summary:"""
                 method="POST"
             )
             
-            with urllib.request.urlopen(req, timeout=SUMMARIZER_TIMEOUT) as response:
+            with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as response:
                 result = json.loads(response.read().decode())
                 summary = result.get("response", "").strip()
                 if summary:
@@ -187,89 +227,92 @@ Summary:"""
     return None
 
 
-def compress_messages(messages: list, host: str, path: str) -> tuple[Optional[list], int, Optional[int]]:
+def compress_request(body: dict, host: str, path: str) -> tuple[Optional[dict], int, Optional[int]]:
     """
-    Compress conversation by summarizing old turns and keeping recent ones.
-    
-    Returns: (compressed_messages, original_tokens, compressed_tokens)
-      - compressed_messages: None if no compression needed, otherwise compressed message list
-      - original_tokens: Total tokens in original messages
-      - compressed_tokens: Total tokens after compression (or None if no compression)
+    Shorten the conversation in an LLM API request.
+
+    Returns: (new_body, original_tokens, compressed_tokens)
+      - new_body: the client's whole request with only the conversation
+        shortened (model, max_tokens and every other field kept), or None if
+        the request should be forwarded unchanged
+      - original_tokens: tokens in the original conversation
+      - compressed_tokens: tokens after compression (None if not compressed)
     """
+    messages = extract_messages(body)
     if not messages:
         return None, 0, None
-    
-    # Separate system messages and conversation turns
-    system_messages = [m for m in messages if m.get("role") == "system"]
-    conversation = [m for m in messages if m.get("role") != "system"]
-    
-    # Always keep system messages verbatim
-    system_text = "\n".join([m.get("content", "") for m in system_messages])
-    
-    # Check if we need to compress
-    total_tokens = count_tokens(system_text)
-    for msg in conversation:
-        total_tokens += count_tokens(msg.get("content", ""))
-    
+
+    anthropic = is_anthropic(path)
+    if anthropic:
+        # System prompt is the top-level "system" field, not a message
+        system_messages = []
+        conversation = list(messages)
+        system_text = content_text(body.get("system"))
+    else:
+        # Keep system messages verbatim, at the front
+        system_messages = [m for m in messages if m.get("role") == "system"]
+        conversation = [m for m in messages if m.get("role") != "system"]
+        system_text = "\n".join(content_text(m.get("content")) for m in system_messages)
+
+    total_tokens = count_tokens(system_text) + sum(
+        count_tokens(content_text(m.get("content"))) for m in conversation)
+
     logger.info(f"Request {host}{path}: {len(conversation)} turns, {total_tokens} tokens")
-    
+
     if total_tokens <= N_TOKEN_THRESHOLD:
         logger.info(f"  -> Below threshold ({N_TOKEN_THRESHOLD}), no compression needed")
         return None, total_tokens, None
-    
-    # Find compression boundary
-    boundary = find_summarization_boundary(conversation, K_TURNS_TO_KEEP)
-    
-    if boundary >= len(conversation):
-        logger.info(f"  -> Keeping all {len(conversation)} turns (< K={K_TURNS_TO_KEEP})")
+
+    boundary = find_summarization_boundary(conversation, K_TURNS_TO_KEEP, user_first=anthropic)
+    if boundary == 0 or boundary >= len(conversation):
+        logger.info(f"  -> Nothing to summarize before the last {K_TURNS_TO_KEEP} turns")
         return None, total_tokens, None
-    
-    # Messages to summarize
+
     to_summarize = conversation[:boundary]
     to_keep = conversation[boundary:]
-    
-    # Build text to summarize
-    summarize_text = "\n".join([
-        f"{msg.get('role', 'unknown')}: {msg.get('content', '')}"
-        for msg in to_summarize
-    ])
-    
+
+    summarize_text = "\n".join(
+        f"{m.get('role', 'unknown')}: {content_text(m.get('content'))}"
+        for m in to_summarize
+    )
+
     # Check cache
     cache_key = hashlib.sha256(summarize_text.encode()).hexdigest()
     cached_summary = summary_cache.get(cache_key)
-    
+
     if cached_summary:
         logger.info(f"  -> Cache hit for summarized prefix")
         summary = cached_summary
     else:
-        # Call summarizer
         summary = call_summarizer(summarize_text)
         if not summary:
             logger.warning(f"  -> Summarization failed, forwarding original")
             return None, total_tokens, None
-        
-        # Cache the summary
         summary_cache[cache_key] = summary
         logger.info(f"  -> Summarized {boundary} turns: {len(summarize_text)} -> {len(summary)} chars")
-    
-    # Build compressed conversation
-    compressed = system_messages.copy()
-    
-    # Add compressed history as a system message
-    compressed.append(build_summary_message(summary))
-    
-    # Add recent turns
-    compressed.extend(to_keep)
-    
-    # Count tokens in result
-    result_tokens = sum(
-        count_tokens(m.get("content", ""))
-        for m in compressed
-    )
+
+    new_body = dict(body)  # every field the client sent, e.g. model, max_tokens
+    if anthropic:
+        block = summary_block(summary)
+        system = body.get("system")
+        if isinstance(system, list):
+            new_body["system"] = system + [{"type": "text", "text": block}]
+        elif system:
+            new_body["system"] = f"{system}\n\n{block}"
+        else:
+            new_body["system"] = block
+        new_body["messages"] = to_keep
+        result_tokens = count_tokens(content_text(new_body["system"])) + sum(
+            count_tokens(content_text(m.get("content"))) for m in to_keep)
+    else:
+        new_body["messages"] = system_messages + [build_summary_message(summary)] + to_keep
+        result_tokens = sum(
+            count_tokens(content_text(m.get("content"))) for m in new_body["messages"])
+
     compression_ratio = 100.0 * result_tokens / max(1, total_tokens)
     logger.info(f"  -> Compressed {total_tokens} -> {result_tokens} tokens ({compression_ratio:.1f}%)")
-    
-    return compressed, total_tokens, result_tokens
+
+    return new_body, total_tokens, result_tokens
 
 
 class CompressorHandler(BaseHTTPRequestHandler):
@@ -281,6 +324,8 @@ class CompressorHandler(BaseHTTPRequestHandler):
         
         if path == "/compress":
             self.handle_compress()
+        elif path == "/analyze":
+            self.handle_analyze()
         elif path == "/health":
             self.handle_health()
         else:
@@ -352,103 +397,93 @@ class CompressorHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(checks).encode())
     
-    def handle_compress(self):
-        """Handle compression request."""
+    def send_json(self, status: int, obj) -> None:
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.add_cors_headers()
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_empty(self, status: int) -> None:
+        self.send_response(status)
+        self.add_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def read_json_body(self) -> tuple[Optional[dict], Optional[str]]:
+        """Returns (body, None), or (None, reason) if it isn't a JSON object."""
+        content_length = int(self.headers.get("Content-Length", 0))
+        if content_length == 0:
+            return None, "Empty body"
         try:
-            # Read request body
-            content_length = int(self.headers.get("Content-Length", 0))
-            if content_length == 0:
-                self.send_response(204)
-                self.add_cors_headers()
-                self.end_headers()
+            body = json.loads(self.rfile.read(content_length).decode())
+        except Exception as e:
+            logger.error(f"Failed to parse JSON: {e}")
+            return None, "Invalid JSON"
+        if not isinstance(body, dict):
+            logger.warning(f"Request body is not a JSON object")
+            return None, "Body must be JSON object"
+        return body, None
+
+    def handle_compress(self):
+        """Proxy endpoint (contract in llm.h at the top of the repo).
+
+        200 + the client's whole request with the conversation shortened, which
+        the proxy forwards in place of the original; or 204, and the proxy
+        forwards the original unchanged. Any error also means "unchanged".
+        """
+        try:
+            body, _ = self.read_json_body()
+            new_body = None
+            if body is not None:
+                host = self.headers.get("X-LLM-Host", "unknown")
+                path = self.headers.get("X-LLM-Path", "unknown")
+                new_body, _, _ = compress_request(body, host, path)
+            if new_body is None:
+                self.send_empty(204)
+            else:
+                self.send_json(200, new_body)
+        except Exception as e:
+            logger.exception(f"Unexpected error in /compress: {e}")
+            self.send_empty(500)
+
+    def handle_analyze(self):
+        """Dashboard endpoint: compresses like /compress but returns statistics
+        with the result, for display. The proxy never calls this."""
+        try:
+            body, error = self.read_json_body()
+            if body is None:
+                self.send_json(400, {"error": error})
                 return
-            
-            body_data = self.rfile.read(content_length)
-            
-            # Extract headers
+
             host = self.headers.get("X-LLM-Host", "unknown")
             path = self.headers.get("X-LLM-Path", "unknown")
-            
-            # Parse JSON body
-            try:
-                body = json.loads(body_data.decode())
-            except Exception as e:
-                logger.error(f"Failed to parse JSON: {e}")
-                self.send_response(400)
-                self.send_header("Content-Type", "application/json")
-                self.add_cors_headers()
-                self.end_headers()
-                self.wfile.write(json.dumps({"error": "Invalid JSON"}).encode())
-                return
-            
-            if not isinstance(body, dict):
-                logger.warning(f"Request body is not a JSON object")
-                self.send_response(400)
-                self.send_header("Content-Type", "application/json")
-                self.add_cors_headers()
-                self.end_headers()
-                self.wfile.write(json.dumps({"error": "Body must be JSON object"}).encode())
-                return
-            
-            # Extract messages
-            messages = extract_messages(body)
-            if not messages:
-                logger.debug(f"No messages found in request")
-                self.send_response(204)
-                self.add_cors_headers()
-                self.end_headers()
-                return
-            
-            # Try to compress
-            compressed_messages, orig_tokens, comp_tokens = compress_messages(messages, host, path)
-            
-            if compressed_messages is None:
-                # No compression needed, but still return token count
-                response_data = {
+            new_body, orig_tokens, comp_tokens = compress_request(body, host, path)
+
+            if new_body is None:
+                self.send_json(200, {
                     "original_tokens": orig_tokens,
                     "compressed_tokens": None,
                     "compression_ratio": None,
                     "status": "no_compression_needed",
-                    "messages": messages
-                }
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.add_cors_headers()
-                response_body = json.dumps(response_data).encode()
-                self.send_header("Content-Length", str(len(response_body)))
-                self.end_headers()
-                self.wfile.write(response_body)
-                return
-            
-            # Build response with compressed messages
-            compressed_body = body.copy()
-            compressed_body["messages"] = compressed_messages
-            
-            response_data = {
-                "original_tokens": orig_tokens,
-                "compressed_tokens": comp_tokens,
-                "compression_ratio": 100.0 * comp_tokens / max(1, orig_tokens),
-                "status": "compressed",
-                "messages": compressed_messages
-            }
-
-            response_body = json.dumps(response_data).encode()
-
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.add_cors_headers()
-            self.send_header("Content-Length", str(len(response_body)))
-            self.end_headers()
-            self.wfile.write(response_body)
-        
+                    "messages": extract_messages(body) or [],
+                    "body": body,
+                })
+            else:
+                self.send_json(200, {
+                    "original_tokens": orig_tokens,
+                    "compressed_tokens": comp_tokens,
+                    "compression_ratio": 100.0 * comp_tokens / max(1, orig_tokens),
+                    "status": "compressed",
+                    "messages": new_body["messages"],
+                    "body": new_body,  # exactly what /compress would return
+                })
         except Exception as e:
-            logger.exception(f"Unexpected error in /compress: {e}")
-            self.send_response(500)
-            self.send_header("Content-Type", "application/json")
-            self.add_cors_headers()
-            self.end_headers()
-            self.wfile.write(json.dumps({"error": str(e)}).encode())
-    
+            logger.exception(f"Unexpected error in /analyze: {e}")
+            self.send_json(500, {"error": str(e)})
+
     def log_message(self, format, *args):
         """Suppress default HTTP server logging."""
         pass
@@ -460,10 +495,13 @@ if __name__ == "__main__":
     logger.info(f"  N_TOKEN_THRESHOLD={N_TOKEN_THRESHOLD}")
     logger.info(f"  OLLAMA_URL={OLLAMA_URL}")
     logger.info(f"  SUMMARIZER_MODEL={SUMMARIZER_MODEL}")
+    logger.info(f"  OLLAMA_TIMEOUT={OLLAMA_TIMEOUT}s")
     logger.info(f"  Tokenizer: {'tiktoken' if tokenizer else 'approximation'}")
     logger.info(f"  Requests: {'available' if HAS_REQUESTS else 'unavailable (using urllib)'}")
     
-    server = HTTPServer(("127.0.0.1", 8090), CompressorHandler)
+    # One thread per request: a slow summary must not hold up other requests
+    # until they hit the proxy's timeout.
+    server = ThreadingHTTPServer(("127.0.0.1", 8090), CompressorHandler)
     logger.info("Listening on http://127.0.0.1:8090")
     try:
         server.serve_forever()

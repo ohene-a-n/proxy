@@ -89,7 +89,7 @@ export K_TURNS_TO_KEEP=5           # Recent turns to preserve
 export N_TOKEN_THRESHOLD=2500       # Compression trigger threshold
 export OLLAMA_URL=http://localhost:11434
 export SUMMARIZER_MODEL=mistral
-export SUMMARIZER_TIMEOUT=30
+export OLLAMA_TIMEOUT=25            # keep below the proxy's SUMMARIZER_TIMEOUT (30)
 export LOG_LEVEL=INFO
 python3 compressor.py
 ```
@@ -99,7 +99,7 @@ python3 compressor.py
 ```
 compressor/
 ├── compressor.py      # Main compression engine (13.5 KB, no deps)
-├── requirements.txt   # Optional: flask, requests, tiktoken
+├── requirements.txt   # Optional: requests, tiktoken
 ├── run.sh            # Simple startup script
 ├── README.md         # Full documentation
 └── __pycache__/      # Python bytecode (auto-generated)
@@ -140,7 +140,7 @@ compressor/
 2. **First compression takes ~30 seconds**
    - That's Mistral thinking, not a bug
    - Subsequent requests with same prefix are instant (<1ms)
-   - Adjust `SUMMARIZER_TIMEOUT` if needed
+   - Adjust `OLLAMA_TIMEOUT` if needed, keeping the proxy's `SUMMARIZER_TIMEOUT` above it
 
 3. **In-memory cache resets on restart**
    - OK for now, doesn't affect functionality

@@ -275,7 +275,7 @@
             btn.textContent = 'Compressing...';
             btn.disabled = true;
 
-            fetch(`${API_URL}/compress`, {
+            fetch(`${API_URL}/analyze`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

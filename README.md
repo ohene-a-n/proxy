@@ -122,7 +122,7 @@ SUMMARIZER_TIMEOUT=5 make run
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUMMARIZER_ADDR` | `127.0.0.1:8090` | host:port of the summarizer |
-| `SUMMARIZER_TIMEOUT` | `30` | seconds to wait before forwarding the original request |
+| `SUMMARIZER_TIMEOUT` | `30` | seconds to wait before forwarding the original request; keep it above the compressor's `OLLAMA_TIMEOUT` (default `25`) |
 | `LLM_HOSTS` | `api.openai.com,api.anthropic.com` | hosts whose requests are sent to the summarizer |
 | `LLM_PATHS` | `/v1/chat/completions,/v1/messages,/v1/responses` | API paths (on those hosts) sent to the summarizer |
 

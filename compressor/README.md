@@ -22,7 +22,7 @@ Environment variables (read once at startup):
 | `N_TOKEN_THRESHOLD` | `2500` | Minimum tokens before compression triggers |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
 | `SUMMARIZER_MODEL` | `mistral` | Model name in Ollama (e.g., `mistral`, `neural-chat`) |
-| `SUMMARIZER_TIMEOUT` | `30` | Seconds to wait for summarizer response |
+| `OLLAMA_TIMEOUT` | `25` | Seconds to wait for Ollama. Keep it below the proxy's `SUMMARIZER_TIMEOUT` (default `30`) |
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 
 ## Running
@@ -45,8 +45,13 @@ python3 compressor.py
 ```
 
 The service listens on `http://127.0.0.1:8090` and exposes:
-- `POST /compress` - Main compression endpoint
+- `POST /compress` - Main compression endpoint, used by the proxy. Returns the
+  whole request (shortened) or 204, as described under API Contract
+- `POST /analyze` - Same compression, but returns token statistics with the
+  result (`status`, `original_tokens`, `compressed_tokens`, `messages`, `body`).
+  Used by the dashboard; the proxy never calls it
 - `GET /health` - Health check
+- `GET /` - Dashboard (`index.html`)
 
 ### Docker (Optional)
 
@@ -88,6 +93,14 @@ Content-Length: 1234
   {"role": "user", "content": "..."}
 ]}
 ```
+
+Every field the client sent (`model`, `max_tokens`, ...) is kept; only the
+conversation changes. The proxy forwards this body to the API as-is, so it must
+be a valid API request, never a statistics object.
+
+For Anthropic (`X-LLM-Path: /v1/messages`) the summary goes into the top-level
+`system` field instead, since that API rejects `system` messages, and the kept
+messages always start with a user message.
 
 **204 No Content**: No compression needed (below N tokens or no messages)
 - Proxy forwards original request unchanged
@@ -212,10 +225,11 @@ ollama serve
 [compressor] ERROR - Summarizer timeout after 30s
 ```
 
-**Solution**: Increase `SUMMARIZER_TIMEOUT`, or check Ollama performance:
+**Solution**: Increase `OLLAMA_TIMEOUT`, and raise the proxy's
+`SUMMARIZER_TIMEOUT` above it, or the proxy still gives up first:
 ```bash
-export SUMMARIZER_TIMEOUT=60
-python3 compressor.py
+OLLAMA_TIMEOUT=60 python3 compressor.py   # compressor
+SUMMARIZER_TIMEOUT=65 make run            # proxy, in another terminal
 ```
 
 ### "No compression (approximation mode)"
