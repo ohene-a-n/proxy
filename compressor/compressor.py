@@ -428,7 +428,7 @@ class CompressorHandler(BaseHTTPRequestHandler):
         return body, None
 
     def handle_compress(self):
-        """Proxy endpoint (contract in llm.h at the top of the repo).
+        """Proxy endpoint (contract at the top of proxy/llm.h).
 
         200 + the client's whole request with the conversation shortened, which
         the proxy forwards in place of the original; or 204, and the proxy

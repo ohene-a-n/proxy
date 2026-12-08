@@ -1,6 +1,6 @@
 # build output
 *.o
-/proxy
+/proxy/proxy
 
 # CA certificate and private key: each person generates their own.
 # Never commit the key: anyone holding it can impersonate any HTTPS site

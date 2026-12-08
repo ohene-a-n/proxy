@@ -141,9 +141,30 @@ bool send_response(ConnectionInfo *server, ConnectionInfo *client) {
     return ok;
 }
 
+// Tells the client the proxy couldn't reach the server, rather than closing
+// the connection with no reply (which clients report as a confusing
+// "connection closed without response").
+static void send_bad_gateway(int fd, HeaderInfo *info) {
+    char body[512];
+    int body_len = snprintf(body, sizeof(body),
+                            "Proxy could not connect to %s:%s\n",
+                            info->host_url, info->port);
+    if (body_len < 0 || body_len >= (int)sizeof(body)) body_len = (int)sizeof(body) - 1;
+    char head[256];
+    int head_len = snprintf(head, sizeof(head),
+                            "HTTP/1.1 502 Bad Gateway\r\n"
+                            "Content-Type: text/plain\r\n"
+                            "Content-Length: %d\r\n"
+                            "Connection: close\r\n\r\n", body_len);
+    write_all(fd, head, head_len) && write_all(fd, body, body_len);
+}
+
 bool handle_http(ConnectionInfo *client, HeaderInfo *info) {
     int server_fd = connect_to_server(info);
-    if (server_fd < 0) return false;
+    if (server_fd < 0) {
+        send_bad_gateway(client->fd, info);
+        return false;
+    }
     ConnectionInfo *server = new_conn(server_fd, false);
     if (server == NULL) {
         close(server_fd);
@@ -205,7 +226,10 @@ void relay_http(ConnectionInfo *client, ConnectionInfo *server) {
 
 void handle_connect(ConnectionInfo *client, HeaderInfo *info, ProxyTLS *tls) {
     int server_fd = connect_to_server(info);
-    if (server_fd < 0) return;
+    if (server_fd < 0) {
+        send_bad_gateway(client->fd, info);  // instead of "200 Connection Established"
+        return;
+    }
     ConnectionInfo *server = new_conn(server_fd, false);
     if (server == NULL) {
         close(server_fd);

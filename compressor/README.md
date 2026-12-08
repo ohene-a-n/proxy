@@ -229,7 +229,7 @@ ollama serve
 `SUMMARIZER_TIMEOUT` above it, or the proxy still gives up first:
 ```bash
 OLLAMA_TIMEOUT=60 python3 compressor.py   # compressor
-SUMMARIZER_TIMEOUT=65 make run            # proxy, in another terminal
+cd ../proxy && SUMMARIZER_TIMEOUT=65 make run   # proxy, in another terminal
 ```
 
 ### "No compression (approximation mode)"
