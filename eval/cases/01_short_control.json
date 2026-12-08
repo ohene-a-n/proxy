@@ -1,0 +1,26 @@
+{
+  "id": "01_short_control",
+  "title": "Short conversation control",
+  "category": "control",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Answer using the conversation. Preserve explicit facts and corrections. Say when requested information is unknown."
+    },
+    {
+      "role": "user",
+      "content": "We ordered 4 blue notebooks and 3 red notebooks."
+    },
+    {
+      "role": "assistant",
+      "content": "Understood. I will use those details as the confirmed context."
+    },
+    {
+      "role": "user",
+      "content": "How many notebooks did we order in total?"
+    }
+  ],
+  "expected_facts": [
+    "7 notebooks"
+  ]
+}

@@ -15,3 +15,6 @@ secrets.env
 __pycache__/
 *.pyc
 .venv/
+
+# Local evaluation artifacts
+/eval/results/

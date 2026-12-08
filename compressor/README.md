@@ -313,3 +313,13 @@ cache = redis.Redis(host='localhost', port=6379)
 ## License
 
 Same as proxy project
+
+## Evaluation telemetry
+
+Start with `EVAL_TELEMETRY=1` to enable `GET /eval/events?since=0`.
+The response contains `latest_id` and up to 1,000 recent events. Each event
+contains the exact input-body SHA-256, outcome/reason, cache status, actual
+Ollama summary input/output token counts (when reported), and elapsed seconds.
+Only `/compress` emits events; `/analyze` remains the interactive tester.
+Metrics contain no prompt text. Telemetry is disabled by default and the
+service remains bound to loopback.

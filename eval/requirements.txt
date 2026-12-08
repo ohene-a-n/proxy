@@ -1,0 +1,4 @@
+requests>=2.31,<3
+streamlit>=1.40,<2
+matplotlib>=3.8,<4
+pandas>=2.1,<3

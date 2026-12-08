@@ -1,0 +1,75 @@
+{
+  "id": "03_budget_math",
+  "title": "Budget arithmetic from old context",
+  "category": "numbers",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Answer using the conversation. Preserve explicit facts and corrections. Say when requested information is unknown."
+    },
+    {
+      "role": "user",
+      "content": "The workshop budget is $2,400. Venue rental costs $850, equipment costs $275, and catering costs $625. These are the only approved expenses."
+    },
+    {
+      "role": "assistant",
+      "content": "Understood. I will use those details as the confirmed context."
+    },
+    {
+      "role": "user",
+      "content": "Please also consider this documentation discussion: For the community workshop, we discussed how to keep supporting notes readable. Each section should explain its purpose before listing details, and meeting notes should distinguish a proposed idea from an approved decision. A useful note records the question, what evidence was considered, and what follow-up is still needed. Background explanations can help a new participant understand the discussion, but they do not override the confirmed facts already stated. We also discussed using short descriptive headings, consistent terminology, and a simple index so someone can find a previous discussion without reading every page. The index should link to the original notes. When a note is revised, keep a brief explanation of what changed and avoid silently deleting the older reasoning. These are documentation practices, not new commitments about the project budget, dates, people, or selected options."
+    },
+    {
+      "role": "assistant",
+      "content": "The documentation guidance for the community workshop is recorded. It describes the working process and does not replace any confirmed facts. I will keep approved decisions distinct from examples, preserve any explicit correction, and avoid inventing missing information."
+    },
+    {
+      "role": "user",
+      "content": "Please also consider this meeting preparation discussion: The community workshop discussion then turned to meeting preparation. Participants should receive an agenda early enough to review the material, and the agenda should name the decisions that need attention. Routine updates can be written down beforehand so the meeting has time for questions. We considered starting with a recap, moving through unresolved items, and ending with a review of responsibilities. People who could not attend should still be able to understand the outcome from the notes. A facilitator can ask for clarification when a term means different things to different participants. The group also discussed keeping a parking list for unrelated ideas rather than allowing them to take over the agenda. No new financial figures, dates, bookings, or changes to earlier confirmed details were approved during this process discussion."
+    },
+    {
+      "role": "assistant",
+      "content": "The meeting preparation guidance for the community workshop is recorded. It describes the working process and does not replace any confirmed facts. I will keep approved decisions distinct from examples, preserve any explicit correction, and avoid inventing missing information."
+    },
+    {
+      "role": "user",
+      "content": "Please also consider this quality review discussion: For quality review of the community workshop, we talked about checking work against the original requirements. A reviewer should first understand what a successful result looks like, then inspect whether each requirement is met. It helps to separate a cosmetic suggestion from an issue that prevents the result from working. Feedback should describe the observed problem and its effect, with enough detail that someone else can reproduce the concern. We discussed having another participant read the summary for clarity, confirming that names and quantities are copied correctly, and making sure any unresolved question stays visibly unresolved. The review should not invent missing facts to make a document look complete. This discussion concerns how to review the work; it does not revise the facts, constraints, or decisions established earlier."
+    },
+    {
+      "role": "assistant",
+      "content": "The quality review guidance for the community workshop is recorded. It describes the working process and does not replace any confirmed facts. I will keep approved decisions distinct from examples, preserve any explicit correction, and avoid inventing missing information."
+    },
+    {
+      "role": "user",
+      "content": "Please also consider this communication discussion: We considered communication practices for the community workshop. An update should begin with what the reader needs to know, explain any impact on their work, and end with the next action if one is required. A long message can be broken into smaller sections when that improves readability. When answering a specific question, a concise response is usually more useful than reproducing every background discussion. We also discussed checking that all participants are referring to the same version of the notes. If a message contains an assumption, label it as an assumption rather than presenting it as an agreed fact. Keep a record of corrections so readers do not keep using an outdated detail. None of these communication suggestions changes the approved names, amounts, timing, or constraints."
+    },
+    {
+      "role": "assistant",
+      "content": "The communication guidance for the community workshop is recorded. It describes the working process and does not replace any confirmed facts. I will keep approved decisions distinct from examples, preserve any explicit correction, and avoid inventing missing information."
+    },
+    {
+      "role": "user",
+      "content": "Please also consider this handoff discussion: Our community workshop handoff discussion focused on making the next person able to continue without guessing. The handoff should explain the purpose of the work, where supporting material is stored, which decisions are final, and which questions remain open. It should describe the current state in ordinary language and avoid relying on unexplained abbreviations. We considered including a checklist of the material that has been reviewed, a short description of any known limitation, and a way to contact the person responsible for a clarification. A good handoff should preserve the meaning of the earlier conversation while leaving out unnecessary repetition. It must not add a price, deadline, person, or promise that was never confirmed. The earlier factual details remain the source of truth."
+    },
+    {
+      "role": "assistant",
+      "content": "The handoff guidance for the community workshop is recorded. It describes the working process and does not replace any confirmed facts. I will keep approved decisions distinct from examples, preserve any explicit correction, and avoid inventing missing information."
+    },
+    {
+      "role": "user",
+      "content": "Please also consider this final review discussion: Finally, we discussed a closing review of the community workshop. The group should check that its summary is consistent with the original requirements and any explicit corrections. Distinguish selected options from alternatives that were only discussed. If a later correction canceled an earlier decision, report the corrected version. If a fact was never agreed, say that it remains unknown. We considered reading the final answer as someone who had not attended the meetings: it should be clear enough to use, yet short enough to find the requested details quickly. Additional background can remain in the notes for readers who need it. This review introduces no new commitments, and all previously confirmed constraints still apply."
+    },
+    {
+      "role": "assistant",
+      "content": "The final review guidance for the community workshop is recorded. It describes the working process and does not replace any confirmed facts. I will keep approved decisions distinct from examples, preserve any explicit correction, and avoid inventing missing information."
+    },
+    {
+      "role": "user",
+      "content": "How much of the workshop budget remains after all approved expenses? Show the arithmetic."
+    }
+  ],
+  "expected_facts": [
+    "2400 - 850 - 275 - 625 = 650",
+    "$650 remains"
+  ]
+}

@@ -378,6 +378,8 @@ static bool starts_http_message(const char *buf, int n) {
 
 
 static void log_tunnel_data(ConnectionInfo *from, const char *buf, int n) {
+    const char *logging = getenv("PROXY_LOG_BODIES");
+    if (logging == NULL || strcmp(logging, "1") != 0) return;
     const char *dir = from->is_client ? "browser -> server" : "server -> browser";
     const char *host = from->url != NULL ? from->url : "?";
     flockfile(stdout);

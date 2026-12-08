@@ -14,6 +14,10 @@ import os
 import json
 import hashlib
 import logging
+import time
+import threading
+from collections import deque
+from urllib.parse import urlsplit, parse_qs
 from typing import Optional
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -56,6 +60,36 @@ logger = logging.getLogger(__name__)
 
 # In-memory rolling summary cache: hash -> summary
 summary_cache = {}
+EVAL_TELEMETRY = os.getenv("EVAL_TELEMETRY", "0") == "1"
+_events = deque(maxlen=1000)
+_event_lock = threading.Lock()
+_event_id = 0
+_request_metrics = threading.local()
+
+
+def record_event(event):
+    global _event_id
+    if not EVAL_TELEMETRY:
+        return
+    event = dict(event, input_tokens=event.get("summary_input_tokens"),
+                 output_tokens=event.get("summary_output_tokens"),
+                 duration_seconds=event.get("summary_seconds"))
+    with _event_lock:
+        _event_id += 1
+        _events.append(dict(event, id=_event_id))
+
+
+def events_since(cursor):
+    with _event_lock:
+        return {"latest_id": _event_id,
+                "events": [dict(e) for e in _events if e["id"] > cursor]}
+
+
+def metric(**values):
+    data = getattr(_request_metrics, "data", None)
+    if data is not None:
+        data.update(values)
+
 
 # Try to get tiktoken encoder
 tokenizer = None
@@ -185,6 +219,8 @@ Conversation to summarize:
 
 Summary:"""
     
+    started = time.monotonic()
+    metric(summary_input_tokens=None, summary_output_tokens=None)
     try:
         if HAS_REQUESTS:
             response = requests.post(
@@ -193,12 +229,14 @@ Summary:"""
                     "model": SUMMARIZER_MODEL,
                     "prompt": summarization_prompt,
                     "stream": False,
-                    "temperature": 0.3,
+                    "options": {"temperature": 0.3},
                 },
                 timeout=OLLAMA_TIMEOUT
             )
             response.raise_for_status()
             result = response.json()
+            metric(summary_input_tokens=result.get("prompt_eval_count"),
+                   summary_output_tokens=result.get("eval_count"))
             summary = result.get("response", "").strip()
             if summary:
                 logger.debug(f"Summarization succeeded: {len(text)} -> {len(summary)} chars")
@@ -212,7 +250,7 @@ Summary:"""
                 "model": SUMMARIZER_MODEL,
                 "prompt": summarization_prompt,
                 "stream": False,
-                "temperature": 0.3,
+                "options": {"temperature": 0.3},
             }).encode('utf-8')
             
             req = urllib.request.Request(
@@ -224,12 +262,16 @@ Summary:"""
             
             with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as response:
                 result = json.loads(response.read().decode())
+                metric(summary_input_tokens=result.get("prompt_eval_count"),
+                       summary_output_tokens=result.get("eval_count"))
                 summary = result.get("response", "").strip()
                 if summary:
                     logger.debug(f"Summarization succeeded: {len(text)} -> {len(summary)} chars")
                     return summary
     except Exception as e:
         logger.error(f"Summarization failed: {e}")
+    finally:
+        metric(summary_seconds=time.monotonic() - started)
     
     return None
 
@@ -247,6 +289,7 @@ def compress_request(body: dict, host: str, path: str) -> tuple[Optional[dict], 
     """
     messages = extract_messages(body)
     if not messages:
+        metric(reason="no_messages")
         return None, 0, None
 
     anthropic = is_anthropic(path)
@@ -266,12 +309,15 @@ def compress_request(body: dict, host: str, path: str) -> tuple[Optional[dict], 
 
     logger.info(f"Request {host}{path}: {len(conversation)} turns, {total_tokens} tokens")
 
+    metric(original_tokens=total_tokens)
     if total_tokens <= N_TOKEN_THRESHOLD:
+        metric(reason="below_threshold")
         logger.info(f"  -> Below threshold ({N_TOKEN_THRESHOLD}), no compression needed")
         return None, total_tokens, None
 
     boundary = find_summarization_boundary(conversation, K_TURNS_TO_KEEP, user_first=anthropic)
     if boundary == 0 or boundary >= len(conversation):
+        metric(reason="no_older_messages")
         logger.info(f"  -> Nothing to summarize before the last {K_TURNS_TO_KEEP} turns")
         return None, total_tokens, None
 
@@ -288,11 +334,13 @@ def compress_request(body: dict, host: str, path: str) -> tuple[Optional[dict], 
     cached_summary = summary_cache.get(cache_key)
 
     if cached_summary:
+        metric(cache_hit=True)
         logger.info(f"  -> Cache hit for summarized prefix")
         summary = cached_summary
     else:
         summary = call_summarizer(summarize_text)
         if not summary:
+            metric(outcome="error", reason="summarizer_failed")
             logger.warning(f"  -> Summarization failed, forwarding original")
             return None, total_tokens, None
         summary_cache[cache_key] = summary
@@ -319,6 +367,7 @@ def compress_request(body: dict, host: str, path: str) -> tuple[Optional[dict], 
     compression_ratio = 100.0 * result_tokens / max(1, total_tokens)
     logger.info(f"  -> Compressed {total_tokens} -> {result_tokens} tokens ({compression_ratio:.1f}%)")
 
+    metric(outcome="compressed", reason="summary_created", compressed_tokens=result_tokens)
     return new_body, total_tokens, result_tokens
 
 
@@ -340,7 +389,18 @@ class CompressorHandler(BaseHTTPRequestHandler):
     
     def do_GET(self):
         """Handle GET requests."""
-        if self.path == "/health":
+        parsed = urlsplit(self.path)
+        if parsed.path == "/eval/events":
+            if not EVAL_TELEMETRY:
+                self.send_error(404, "Telemetry disabled")
+                return
+            try:
+                cursor = int(parse_qs(parsed.query).get("since", ["0"])[0])
+            except ValueError:
+                self.send_error(400, "Invalid cursor")
+                return
+            self.send_json(200, events_since(cursor))
+        elif self.path == "/health":
             self.handle_health()
         elif self.path == "/" or self.path == "/index.html":
             self.serve_static_file()
@@ -380,6 +440,7 @@ class CompressorHandler(BaseHTTPRequestHandler):
         """Health check endpoint."""
         checks = {
             "status": "ok",
+            "eval_telemetry": EVAL_TELEMETRY,
             "tokenizer": "ready" if tokenizer else "approximate",
             "k_turns": K_TURNS_TO_KEEP,
             "n_threshold": N_TOKEN_THRESHOLD,
@@ -425,7 +486,8 @@ class CompressorHandler(BaseHTTPRequestHandler):
         if content_length == 0:
             return None, "Empty body"
         try:
-            body = json.loads(self.rfile.read(content_length).decode())
+            self.raw_body = self.rfile.read(content_length)
+            body = json.loads(self.raw_body.decode())
         except Exception as e:
             logger.error(f"Failed to parse JSON: {e}")
             return None, "Invalid JSON"
@@ -441,6 +503,13 @@ class CompressorHandler(BaseHTTPRequestHandler):
         the proxy forwards in place of the original; or 204, and the proxy
         forwards the original unchanged. Any error also means "unchanged".
         """
+        started = time.monotonic()
+        self.raw_body = b""
+        event = {"outcome": "unchanged", "reason": "invalid_body", "cache_hit": False,
+                 "summary_input_tokens": 0, "summary_output_tokens": 0,
+                 "summary_seconds": 0.0, "original_tokens": None,
+                 "compressed_tokens": None, "summarizer_model": SUMMARIZER_MODEL}
+        _request_metrics.data = event
         try:
             body, _ = self.read_json_body()
             new_body = None
@@ -448,13 +517,21 @@ class CompressorHandler(BaseHTTPRequestHandler):
                 host = self.headers.get("X-LLM-Host", "unknown")
                 path = self.headers.get("X-LLM-Path", "unknown")
                 new_body, _, _ = compress_request(body, host, path)
-            if new_body is None:
-                self.send_empty(204)
-            else:
-                self.send_json(200, new_body)
-        except Exception as e:
-            logger.exception(f"Unexpected error in /compress: {e}")
-            self.send_empty(500)
+            status = 204 if new_body is None else 200
+        except Exception:
+            logger.exception("Unexpected error in /compress")
+            event.update(outcome="error", reason="compressor_error")
+            status, new_body = 500, None
+        finally:
+            event.update(finished_monotonic=time.monotonic(),
+                         request_sha256=hashlib.sha256(self.raw_body).hexdigest(),
+                         compression_seconds=time.monotonic() - started)
+            record_event(event)
+            _request_metrics.data = None
+        if new_body is None:
+            self.send_empty(status)
+        else:
+            self.send_json(status, new_body)
 
     def handle_analyze(self):
         """Dashboard endpoint: compresses like /compress but returns statistics

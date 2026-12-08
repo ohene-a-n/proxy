@@ -20,7 +20,7 @@ your program ──▶ proxy ──▶ LLM API (OpenAI, Anthropic, ...)
 |---|---|---|---|---|
 | **Proxy** | [`proxy/`](proxy/) | C | working | [proxy/README.md](proxy/README.md) |
 | **Compressor** (summarizer) | [`compressor/`](compressor/) | Python | working | [compressor/README.md](compressor/README.md) |
-| **Evaluation** | — | — | not started | — |
+| **Evaluation** | [`eval/`](eval/) | Python | implemented | [eval/README.md](eval/README.md) |
 
 The proxy and compressor talk over HTTP on `127.0.0.1:8090`; the contract is
 at the top of [`proxy/llm.h`](proxy/llm.h).

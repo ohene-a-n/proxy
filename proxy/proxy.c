@@ -62,6 +62,12 @@ int main(int argc, char *argv[]) {
         exit(EXIT_FAILURE);
     }
 
+    SSL_CTX_set_verify(client_ctx, SSL_VERIFY_PEER, NULL);
+    if (SSL_CTX_set_default_verify_paths(client_ctx) != 1) {
+        ERR_print_errors_fp(stderr);
+        exit(EXIT_FAILURE);
+    }
+
     SSL_CTX_clear_mode(server_ctx, SSL_MODE_AUTO_RETRY);
     SSL_CTX_clear_mode(client_ctx, SSL_MODE_AUTO_RETRY);
     ProxyTLS proxy_tls;
@@ -208,13 +214,13 @@ void relay_tunnel(ConnectionInfo *client, ConnectionInfo *server) {
 void relay_http(ConnectionInfo *client, ConnectionInfo *server) {
     while (read_full_message(client)) {
         llm_maybe_compress(client, client->url);  // may replace the body
-        log_message(client);
+        if (getenv("PROXY_LOG_BODIES") && strcmp(getenv("PROXY_LOG_BODIES"), "1") == 0) log_message(client);
         if (!conn_write(server, client->header, client->tool.h_offset) ||
             !conn_write(server, client->body, client->tool.b_offset)) return;
 
         server->tool.no_body = strncmp(client->header, "HEAD ", 5) == 0;
         if (!read_full_message(server)) return; 
-        log_message(server);
+        if (getenv("PROXY_LOG_BODIES") && strcmp(getenv("PROXY_LOG_BODIES"), "1") == 0) log_message(server);
         if (!send_response(server, client)) return;
 
         if (response_status(server) == 101) {
@@ -309,6 +315,13 @@ bool start_tls_tunnel(ConnectionInfo *client, ConnectionInfo *server,
     if (SSL_set_fd(server->ssl, server->fd) != 1 ||
         SSL_set_tlsext_host_name(server->ssl, host) != 1)  // SNI
         return tls_fail("setting up server connection", host);
+    unsigned char ip[16];
+    if (inet_pton(AF_INET, host, ip) == 1 || inet_pton(AF_INET6, host, ip) == 1) {
+        if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(server->ssl), host) != 1)
+            return tls_fail("setting IP verification", host);
+    } else if (SSL_set1_host(server->ssl, host) != 1) {
+        return tls_fail("setting hostname verification", host);
+    }
     if (SSL_connect(server->ssl) != 1) return tls_fail("handshake with server", host);
 
     return true;

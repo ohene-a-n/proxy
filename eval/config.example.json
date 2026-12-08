@@ -1,0 +1,20 @@
+{
+  "destination_url": "http://localhost:11434/v1/chat/completions",
+  "model": "mistral",
+  "proxy_url": "http://127.0.0.1:9080",
+  "compressor_url": "http://127.0.0.1:8090",
+  "ollama_url": "http://localhost:11434",
+  "timeout": 300,
+  "max_tokens": 256,
+  "temperature": 0,
+  "judges": ["mistral"],
+  "pricing": {
+    "mode": "projected",
+    "currency": "USD",
+    "input_per_million": 1.0,
+    "output_per_million": 4.0,
+    "summarizer_per_second": 0,
+    "note": "Illustrative cloud rates, not a provider quote. Local Ollama bills zero API dollars."
+  },
+  "db_path": "eval/results/runs.sqlite3"
+}

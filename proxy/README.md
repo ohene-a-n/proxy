@@ -205,3 +205,15 @@ message saying which host and port it tried.
   forwarded unchanged. The usual SDKs send neither.
 - Only API clients benefit. Web chat apps (chatgpt.com, claude.ai) keep the
   conversation on their servers and send only the newest message.
+
+## TLS verification and diagnostic logging
+
+The proxy verifies the upstream certificate against OpenSSL's default trust
+store and verifies the requested hostname (or IP address). Use the system
+OpenSSL CA configuration for custom upstream authorities. The evaluation
+client separately trusts the proxy's generated CA for its connection to the
+proxy.
+
+Raw headers and bodies are no longer logged by default. `PROXY_LOG_BODIES=1`
+enables diagnostic logging, which can expose authorization headers and
+conversation content. LLM byte-count and compression status logs remain on.
